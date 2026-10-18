@@ -1,6 +1,7 @@
 """Integration tests for authentication."""
 from __future__ import annotations
 import pytest
+from uuid import uuid4
 
 from backend.src.shared.adapters.unit_of_work import SqlAlchemyUnitOfWork
 from backend.src.identity.service import JwtService, AuthService
@@ -120,3 +121,30 @@ class TestAuthIntegration:
 
             with pytest.raises(ValueError, match="deactivated"):
                 auth.login("test@example.com", "password123")
+
+class TestRefreshErrorContract:
+    def test_invalid_or_rotated_refresh_token_is_401(self, client) -> None:
+        """Regression (2026-10): a garbage or rotated-away refresh token
+        raised ValueError -> 500; spec says 401."""
+        resp = client.post("/api/v1/auth/refresh", json={"refresh_token": "garbage"})
+        assert resp.status_code == 401
+
+        # A real login + one refresh rotates the token; reusing the old one
+        # must also be a 401 (revoked), not a 500.
+        email = f"rot-{uuid4().hex[:8]}@test.com"
+        assert client.post(
+            "/api/v1/auth/register", json={"email": email, "password": "password123"}
+        ).status_code == 201
+        pair = client.post(
+            "/api/v1/auth/login", json={"email": email, "password": "password123"}
+        ).get_json()
+        rotated = client.post(
+            "/api/v1/auth/refresh", json={"refresh_token": pair["refresh_token"]}
+        )
+        assert rotated.status_code == 200
+        assert rotated.get_json()["refresh_token"] != pair["refresh_token"]
+
+        reuse = client.post(
+            "/api/v1/auth/refresh", json={"refresh_token": pair["refresh_token"]}
+        )
+        assert reuse.status_code == 401

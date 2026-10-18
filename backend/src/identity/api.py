@@ -5,7 +5,7 @@ from typing import Any
 from uuid import UUID
 
 from flask import Blueprint, Response, jsonify, request, send_from_directory
-from werkzeug.exceptions import BadRequest
+from werkzeug.exceptions import BadRequest, Unauthorized
 
 from backend.src.shared.api import get_bus
 from backend.src.identity.api_auth import get_bearer_user_id
@@ -106,7 +106,11 @@ def refresh() -> Response | tuple[Any, ...]:
         ip=request.remote_addr,
     )
     bus = get_bus()
-    tokens = bus.handle(command)
+    try:
+        tokens = bus.handle(command)
+    except ValueError as e:
+        # Invalid, expired, or revoked (rotated) refresh token -> 401 per spec
+        raise Unauthorized(str(e))
 
     return jsonify(
         {

@@ -16,6 +16,7 @@ vi.mock("../api/client", async (importOriginal) => {
     },
     getToken: vi.fn(() => null),
     setToken: vi.fn(),
+    setRefreshToken: vi.fn(),
   };
 });
 

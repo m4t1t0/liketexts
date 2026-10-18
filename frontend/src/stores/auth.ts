@@ -1,12 +1,27 @@
-import { computed, ref } from "vue";
+import { computed, onScopeDispose, ref } from "vue";
 import { defineStore } from "pinia";
-import { api, getToken, setToken, type Profile } from "../api/client";
+import {
+  api,
+  getToken,
+  setToken,
+  setRefreshToken,
+  type Profile,
+} from "../api/client";
 
 export const useAuthStore = defineStore("auth", () => {
   const token = ref<string | null>(getToken());
   const profile = ref<Profile | null>(null);
 
   const isLoggedIn = computed(() => token.value !== null);
+
+  // Client-level silent refresh may fail hard (refresh token expired/revoked):
+  // the "liketexts:session-expired" event means the session is definitively over.
+  function onSessionExpired(): void {
+    token.value = null;
+    profile.value = null;
+  }
+  window.addEventListener("liketexts:session-expired", onSessionExpired);
+  onScopeDispose(() => window.removeEventListener("liketexts:session-expired", onSessionExpired));
 
   async function fetchProfile(): Promise<void> {
     profile.value = await api.me();
@@ -27,6 +42,7 @@ export const useAuthStore = defineStore("auth", () => {
   async function login(email: string, password: string): Promise<void> {
     const pair = await api.login(email, password);
     setToken(pair.access_token);
+    setRefreshToken(pair.refresh_token);
     token.value = pair.access_token;
     await fetchProfile();
   }
@@ -42,6 +58,7 @@ export const useAuthStore = defineStore("auth", () => {
 
   function logout(): void {
     setToken(null);
+    setRefreshToken(null);
     token.value = null;
     profile.value = null;
   }

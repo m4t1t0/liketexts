@@ -44,6 +44,86 @@ export function setToken(token: string | null): void {
   else localStorage.removeItem(TOKEN_KEY);
 }
 
+const REFRESH_TOKEN_KEY = "liketexts_refresh_token";
+
+/** Auth endpoints whose 200 responses persist the token pair client-side. */
+const TOKEN_ENDPOINTS = [
+  "/api/v1/auth/login",
+  "/api/v1/auth/register",
+  "/api/v1/auth/refresh",
+];
+
+export function getRefreshToken(): string | null {
+  return localStorage.getItem(REFRESH_TOKEN_KEY);
+}
+
+export function setRefreshToken(token: string | null): void {
+  if (token) localStorage.setItem(REFRESH_TOKEN_KEY, token);
+  else localStorage.removeItem(REFRESH_TOKEN_KEY);
+}
+
+export function clearTokens(): void {
+  setToken(null);
+  setRefreshToken(null);
+}
+
+interface TokenPairLike {
+  access_token: string;
+  refresh_token: string;
+}
+
+function persistTokens(pair: TokenPairLike): void {
+  setToken(pair.access_token);
+  setRefreshToken(pair.refresh_token);
+}
+
+/**
+ * Silent refresh: exchange the stored refresh token for a new pair.
+ * The backend rotates the refresh token on every use, so concurrent
+ * callers must share a single in-flight refresh (single-flight promise).
+ */
+let refreshInFlight: Promise<boolean> | null = null;
+
+export function refreshTokens(): Promise<boolean> {
+  if (refreshInFlight) return refreshInFlight;
+  refreshInFlight = (async () => {
+    const refreshToken = getRefreshToken();
+    if (!refreshToken) return false;
+    try {
+      const res = await fetch(`${API_URL}/api/v1/auth/refresh`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ refresh_token: refreshToken }),
+      });
+      if (!res.ok) {
+        clearTokens();
+        return false;
+      }
+      const data = (await res.json()) as TokenPairLike;
+      persistTokens(data);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      refreshInFlight = null;
+    }
+  })();
+  return refreshInFlight;
+}
+
+/** Paths that must never trigger the silent-refresh retry loop. */
+function isTokenPath(path: string): boolean {
+  return TOKEN_ENDPOINTS.some((endpoint) => path.startsWith(endpoint));
+}
+
+/**
+ * Fired as window event "liketexts:session-expired" when a 401 survives a
+ * failed silent refresh — the session is definitively over.
+ */
+function notifySessionExpired(): void {
+  window.dispatchEvent(new CustomEvent("liketexts:session-expired"));
+}
+
 export class ApiError extends Error {
   status: number;
   code?: string;
@@ -60,21 +140,49 @@ interface CallOptions {
   body?: unknown;
 }
 
-async function call<T>(path: string, options: CallOptions = {}): Promise<T> {
-  const headers: Record<string, string> = { "Content-Type": "application/json" };
-  const token = getToken();
-  if (token) headers["Authorization"] = `Bearer ${token}`;
-  const res = await fetch(`${API_URL}${path}`, {
-    method: options.method ?? "GET",
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
-  });
-  const data: unknown = await res.json().catch(() => null);
-  if (!res.ok) {
-    const body = (data ?? {}) as { code?: string; message?: string; detail?: string };
-    throw new ApiError(res.status, body.message ?? body.detail ?? res.statusText, body.code);
+export async function call<T>(path: string, options: CallOptions = {}): Promise<T> {  const execute = async (): Promise<T> => {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    const token = getToken();
+    if (token) headers["Authorization"] = `Bearer ${token}`;
+    const res = await fetch(`${API_URL}${path}`, {
+      method: options.method ?? "GET",
+      headers,
+      body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+    });
+    // Auto-persist rotated tokens from auth endpoints (login/refresh).
+    if (res.ok && isTokenPath(path)) {
+      const data = (await res.clone().json().catch(() => null)) as
+        | (TokenPairLike & Record<string, unknown>)
+        | null;
+      if (data && typeof data.access_token === "string" && typeof data.refresh_token === "string") {
+        persistTokens(data);
+      }
+      return (await res.json()) as T;
+    }
+    const data: unknown = await res.json().catch(() => null);
+    if (!res.ok) {
+      const body = (data ?? {}) as { code?: string; message?: string; detail?: string };
+      throw new ApiError(res.status, body.message ?? body.detail ?? res.statusText, body.code);
+    }
+    return data as T;
+  };
+
+  try {
+    return await execute();
+  } catch (e) {
+    // Silent refresh + one retry on expired access tokens — but never for
+    // the auth endpoints themselves (a failed refresh must surface, not loop).
+    const isExpiredAuth =
+      e instanceof ApiError && e.status === 401 && !isTokenPath(path) && getRefreshToken() !== null;
+    if (!isExpiredAuth) throw e;
+    const refreshed = await refreshTokens();
+    if (!refreshed) {
+      clearTokens();
+      notifySessionExpired();
+      throw e;
+    }
+    return await execute();
   }
-  return data as T;
 }
 
 /** POST/PUT a multipart FormData body (no JSON content type). */

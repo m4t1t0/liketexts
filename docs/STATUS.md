@@ -64,6 +64,16 @@ public masked feed.
 
 ## Resolved (this pass)
 
+- **SPA token refresh** (STATUS backlog item 1): the client now stores the
+  refresh token and silent-refreshes on any 401 (single-flight — the backend
+  rotates the token on every use, so concurrent refreshes share one call),
+  retries the original request once with the new pair, and clears the session
+  (window event `liketexts:session-expired` -> auth store logout) when the
+  refresh itself fails. Auth endpoints never enter the retry loop. Bonus
+  backend fix: invalid/rotated refresh tokens returned 500 — now the
+  spec'd 401 (ValueError -> Unauthorized in the refresh route + regression
+  tests).
+
 - **SubscriptionStatusProjection never fired** (STATUS legacy debt): webhook
   status changes now run the read-model projection directly
   (`SubscriptionService._persist_status_projections`), with fixed projection
@@ -99,20 +109,17 @@ public masked feed.
 
 ## Left to do (roughly ordered by value)
 
-1. **SPA token refresh**: the client never calls `POST /auth/refresh`, so users
-   are effectively logged out when the 15 min access token expires. Add silent
-   refresh + retry on 401.
-2. **Cancel-subscription endpoint**: gateway/service support it; no route.
-3. **Rich Markdown editor**: `docs/product-spec.md` requires one — split
+1. **Cancel-subscription endpoint**: gateway/service support it; no route.
+2. **Rich Markdown editor**: `docs/product-spec.md` requires one — split
    preview/subscriber
    fields exist, but they are plain textareas (labels mention Markdown). A
    real editor component (e.g. CodeMirror/Tiptap) is deferred.
-4. **Frontend tests**: no vitest/Playwright setup yet.
-5. **CI** (no `.github/`): run `pytest`, `ruff`, `mypy backend`,
+3. **Frontend e2e (Playwright)**: vitest unit tests exist (27); no browser-level suite.
+4. **CI** (no `.github/`): run `pytest`, `ruff`, `mypy backend`,
    `make openapi --check`, and `npm run build` on PRs.
-6. **Production deployment**: WSGI server (Flask dev server only today), static
+5. **Production deployment**: WSGI server (Flask dev server only today), static
    SPA hosting, managed Postgres/Redis, secret management.
-7. **Cleanup / tech debt**:
+6. **Cleanup / tech debt**:
    - `backend/tests/{unit,integration,e2e}/` are empty stale dirs — remove.
    - Writers catalog filters in memory (`list()` + `is_writer()`); fine now,
      revisit with real user volume.

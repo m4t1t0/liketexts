@@ -56,6 +56,13 @@
       "source": "mattpocock/skills",
       "sourceType": "github"
     },
+    "improve-codebase-architecture": {
+      "commit": "1bd265303cf02eb7f03cf8dd102c2b143e22b67c",
+      "computedHash": "46f88699a2d00cffde2fa5170db1ad364746e5e7399fe976ea9d2cb3a8c9f663",
+      "skillPath": ".agents/skills/improve-codebase-architecture/SKILL.md",
+      "source": "m4t1t0/agent-harness",
+      "sourceType": "github"
+    },
     "research": {
       "commit": "688f28b1fffc493a91d0d92f4a41ec1a8a853194",
       "computedHash": "7662666af51f8b1672ed7d88360d4b82656da21bb7b11c49e956eeb3036b85d5",
